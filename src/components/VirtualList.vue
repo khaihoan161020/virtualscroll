@@ -20,7 +20,7 @@
           ref="items"
           ref-in-for
         >
-          <ItemTest :item="item" />
+          <ItemTest :item="item" @heightChanged="heightChanged" />
         </div>
       </div>
     </div>
@@ -34,9 +34,7 @@
       :max="sliderMax"
       :value="startIndex"
       :height="containerHeight"
-      :thumbHeight="
-        Math.max(40, containerHeight * (containerHeight / totalHeight))
-      "
+      :thumbHeight="thumbHeight"
       @input="onSliderInput"
       style="margin-left: 8px"
     />
@@ -44,6 +42,7 @@
 </template>
 
 <script>
+import { debounce } from "@/js/helper";
 import ItemTest from "./ItemTest.vue";
 import ScrollVertical from "./ScrollVertical.vue";
 
@@ -67,9 +66,24 @@ export default {
       totalHeight: 0,
       offsetToBottom: 0,
       containerHeight: 0,
+      lastScrollTop: 0,
+
+      //Test
+      allowLoadingBottom: false,
     };
   },
   computed: {
+    thumbHeight() {
+      if (!this.totalHeight || this.totalHeight <= this.containerHeight) {
+        // No scroll needed, thumb fills track
+        return this.containerHeight;
+      }
+      // Clamp to a minimum size for usability
+      return Math.max(
+        40,
+        (this.containerHeight * this.containerHeight) / this.totalHeight
+      );
+    },
     avgHeight() {
       return this.itemHeights.length
         ? this.itemHeights.reduce((a, b) => a + b, 0) / this.itemHeights.length
@@ -95,6 +109,8 @@ export default {
     },
     paddingBottom() {
       const end = this.startIndex + this.visibleCount;
+      // If at the bottom, paddingBottom should be 0
+      if (end >= this.items.length) return 0;
       return this.itemHeights.slice(end).reduce((a, b) => a + b, 0);
     },
     sliderMax() {
@@ -129,6 +145,12 @@ export default {
     window.removeEventListener("resize", this.updateContainerHeight);
   },
   methods: {
+    heightChanged() {
+      this.$nextTick(() => {
+        this.measureHeights();
+        // this.setScrollTop();
+      });
+    },
     updateContainerHeight() {
       this.$nextTick(() => {
         if (this.$refs.container) {
@@ -136,9 +158,24 @@ export default {
         }
       });
     },
-    appendPlaceholderHeights(count) {
+    appendPlaceholderHeights(count, toBottom) {
       // Insert 'count' placeholder heights (e.g., 40) at the start
+      if (toBottom) {
+        this.itemHeights = this.itemHeights.concat(new Array(count).fill(40));
+        return;
+      }
       this.itemHeights = new Array(count).fill(40).concat(this.itemHeights);
+    },
+    getDirection() {
+      const currentScrollTop = this.$refs.container.scrollTop;
+      const direction =
+        currentScrollTop > this.lastScrollTop
+          ? "down"
+          : currentScrollTop < this.lastScrollTop
+          ? "up"
+          : "none";
+      this.lastScrollTop = currentScrollTop;
+      return direction;
     },
     scrollIntoBottom(callback = () => {}) {
       setTimeout(() => {
@@ -152,9 +189,15 @@ export default {
       this.$nextTick(() => {
         this.measureHeights();
         this.$nextTick(() => {
-          // Calculate total height
-          // const total = this.itemHeights.reduce((a, b) => a + b, 0);
-          // Find the startIndex so the last items are visible
+          // If list is short, just start at 0 and scroll to top
+          if (this.items.length <= this.visibleCount) {
+            this.startIndex = 0;
+            this.$nextTick(() => {
+              this.$refs.container.scrollTop = 0;
+            });
+            return;
+          }
+          // Usual logic for longer lists
           let sum = 0;
           let idx = this.items.length - 1;
           while (idx > 0 && sum < this.containerHeight) {
@@ -162,19 +205,21 @@ export default {
             idx--;
           }
           this.startIndex = Math.max(0, idx + 1);
-          this.$nextTick(() => {
-            setTimeout(() => {
-              this.scrollIntoBottom(() => {
-                this.scrollIntoBottom(() => {
-                  this.scrollIntoBottom(() => {
-                    this.scrollIntoBottom(() => {});
-                  });
-                });
-              });
-            }, 200);
-            // Set scroll to bottom
-          });
+          this.setScrollIntoBottom();
         });
+      });
+    },
+    setScrollIntoBottom() {
+      this.$nextTick(() => {
+        setTimeout(() => {
+          this.scrollIntoBottom(() => {
+            this.scrollIntoBottom(() => {
+              this.scrollIntoBottom(() => {
+                this.scrollIntoBottom(() => {});
+              });
+            });
+          });
+        }, 200);
       });
     },
     measureHeights() {
@@ -191,7 +236,7 @@ export default {
       // Calculate total height
       this.totalHeight = this.itemHeights.reduce((a, b) => a + b, 0);
     },
-    onScroll() {
+    onScroll: debounce(function () {
       const scrollTop = this.$refs.container.scrollTop;
       let sum = 0;
       let idx = 0;
@@ -204,18 +249,27 @@ export default {
       }
       this.startIndex = idx;
       this.offsetToBottom = this.getOffsetToBottom();
-      if (idx <= 10) {
+      const direction = this.getDirection();
+      if (direction === "up" && idx <= 10) {
         this.onGetMore();
       }
-    },
+      if (
+        this.allowLoadingBottom &&
+        direction === "down" &&
+        this.startIndex + this.visibleCount >= this.items.length
+      ) {
+        this.onGetMore(true);
+      }
+      this.lastScrollTop = scrollTop;
+    }, 6),
     setScrollTop() {
       const container = this.$refs.container;
       // Set scrollTop so that the distance from the bottom is 'offset'
       container.scrollTop =
         container.scrollHeight - container.clientHeight - this.offsetToBottom;
     },
-    onGetMore() {
-      this.$emit("getMore");
+    onGetMore(toBottom = false) {
+      this.$emit("getMore", toBottom);
     },
     setOffsetToBottom(offset) {
       const container = this.$refs.container;
@@ -224,15 +278,20 @@ export default {
         container.scrollHeight - container.clientHeight - offset;
     },
     onSliderInput(val) {
-      this.startIndex = val;
-      // If slider is at max, scroll to the very bottom
+      // If slider is at max, scroll to the very bottom and set startIndex accordingly
       if (val === this.sliderMax) {
+        // Calculate the last possible startIndex so the last items fill the viewport
+        const lastPossibleStart = Math.max(
+          0,
+          this.items.length - this.visibleCount
+        );
+        this.startIndex = lastPossibleStart;
         this.$nextTick(() => {
           const container = this.$refs.container;
           container.scrollTop = container.scrollHeight - container.clientHeight;
         });
       } else {
-        // Otherwise, scroll to the calculated position
+        this.startIndex = val;
         const scrollTop = this.itemHeights
           .slice(0, val)
           .reduce((a, b) => a + b, 0);
@@ -244,6 +303,34 @@ export default {
       return (
         container.scrollHeight - (container.scrollTop + container.clientHeight)
       );
+    },
+    jumpToItemById(id) {
+      const idx = this.items.findIndex((item) => item.id === id);
+      if (idx === -1) return;
+
+      // If the item is near the end, adjust startIndex so the last items fill the viewport
+      let startIdx = idx;
+      const lastPossibleStart = Math.max(
+        0,
+        this.items.length - this.visibleCount
+      );
+      if (startIdx > lastPossibleStart) {
+        startIdx = lastPossibleStart;
+      }
+
+      this.startIndex = startIdx;
+      this.$nextTick(() => {
+        // If jumping to the very end, scroll to the bottom
+        if (startIdx === lastPossibleStart) {
+          const container = this.$refs.container;
+          container.scrollTop = container.scrollHeight - container.clientHeight;
+        } else {
+          const scrollTop = this.itemHeights
+            .slice(0, startIdx)
+            .reduce((a, b) => a + b, 0);
+          this.$refs.container.scrollTop = scrollTop;
+        }
+      });
     },
   },
 };

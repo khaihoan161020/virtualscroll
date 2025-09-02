@@ -110,7 +110,7 @@ export default {
 }
 .slider-track {
   width: 8px;
-  background: #eee;
+  background: #eeeeee00;
   border-radius: 4px;
   position: relative;
   cursor: pointer;
@@ -118,7 +118,7 @@ export default {
 .slider-thumb {
   position: absolute;
   left: -4px;
-  width: 16px;
+  width: 8px;
   background: #2196f3;
   border-radius: 8px;
   cursor: grab;

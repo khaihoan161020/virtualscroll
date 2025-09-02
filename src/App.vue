@@ -2,36 +2,77 @@
   <v-app>
     <div class="d-flex" style="height: 100vh">
       <div style="flex: 1; background-color: aliceblue" class="">
-        <VirtualList ref="vlist" :items="items" @getMore="getMore" />
+        <VirtualScrollList ref="vlist" :items="items" @getMore="getMore" >
+          <template #item="{ item }">
+            <MessageItem :item="item" />
+          </template> 
+        </VirtualScrollList>
       </div>
-      <div style="width: 400px">
+      <div class="d-flex flex-column" style="width: 400px">
         <v-btn small color="primary" class="ma-2" @click="onAddMoreMessage">
           Add more message
         </v-btn>
+        <div class="d-flex align-center">
+          <v-text-field
+            label="Jump to item id"
+            v-model="jumpId"
+            outlined
+            dense
+            hide-details
+            class="ma-2"
+          ></v-text-field>
+          <v-btn small color="primary" class="ma-2" @click="jumpIntoMessage">
+            Get more
+          </v-btn>  
+
+        </div>
+        <v-btn @click="scrollToBottom">
+          scroll to bottom
+        </v-btn>
+        <v-switch
+          v-model="allowLoadingBottom"
+          label="allowLoadingBottom..."
+          class="ma-2"
+          @change="onAllowLoadingBottom"
+        ></v-switch>
       </div>
     </div>
   </v-app>
 </template>
 
 <script>
-import VirtualList from "./components/VirtualList.vue";
+import VirtualScrollList from "./components/VirtualScrollList.vue";
+import MessageItem from "./components/MessageItem.vue";
 import { generateUUID } from "./js/helper";
 export default {
   name: "App",
   components: {
-    VirtualList,
+    VirtualScrollList,
+    MessageItem
   },
   data: () => ({
-    items: new Array(40).fill({}),
+    items: [],
+    jumpId: '',
+    allowLoadingBottom: false
   }),
   mounted() {
-    this.items = this.generateItems(40, 0);
+    this.items = this.generateItems(20, 0);
   },
   methods: {
+    generateRandomText() {
+      const words = Math.floor(Math.random() * 20) + 5; // 5 to 25 words
+      let text = "lorem";
+      for (let i = 0; i < words; i++) {
+        text += " " + Math.random().toString(36).substring(2, 5);
+      }
+      return text + "...";
+    },
     generateItems(count, startIndex = 0) {
       return new Array(count).fill({}).map((_, idx) => ({
         id: generateUUID(),
         name: `Item ${startIndex + idx + 1}`,
+        text: this.generateRandomText(),
+        haveImage: Math.random() < 0.3, // 30% chance to have an image
       }));
     },
     fakeGetmoreMessage() {
@@ -42,7 +83,8 @@ export default {
         }, 300);
       });
     },
-    async onAddMoreMessage() {
+    async onAddMoreMessage(toBottom = false) {
+       /* eslint-disable */ 
       if (this.isLoading) return;
       const vlist = this.$refs.vlist;
       let scrollTop = 0;
@@ -52,11 +94,17 @@ export default {
       // Add new items
       this.isLoading = true;
       const newItems = await this.fakeGetmoreMessage();
-      this.items = [...newItems, ...this.items];
+      if (toBottom) {
+        this.items = [...this.items, ...newItems];
+      }
+      else {
+        this.items = [...newItems, ...this.items];
+      }
       // Restore scrollTop after DOM updates
-      vlist.appendPlaceholderHeights(newItems.length);
+      vlist.appendPlaceholderHeights(newItems.length, toBottom);
       this.$nextTick(() => {
-        vlist.startIndex =  30;
+        if (!toBottom)
+          vlist.startIndex =  30;
 
         if (vlist && vlist.$refs) {
           console.log("Restoring scrollTop to:", scrollTop);
@@ -69,9 +117,18 @@ export default {
         }
       });
     },
-    getMore() {
-      this.onAddMoreMessage();
+    getMore(toBottom) {
+      this.onAddMoreMessage(toBottom);
     },
+    jumpIntoMessage() {
+      this.$refs.vlist.jumpToItemById(this.jumpId)
+    },
+    scrollToBottom() {
+      this.$refs.vlist.setScrollIntoBottom()
+    },
+    onAllowLoadingBottom() {
+      this.$refs.vlist.allowLoadingBottom = this.allowLoadingBottom;
+    }
   },
 };
 </script>
